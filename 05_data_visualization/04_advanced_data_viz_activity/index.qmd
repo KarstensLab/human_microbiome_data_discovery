@@ -1,0 +1,28 @@
+---
+title: "Hands-On Dataviz Exercise"
+format: html
+---
+
+Exercise goal: produce a plot visualizing changes in metabolite abundance between control and T2D samples from a metabolomics workbench dataset, using color to help distinguish between metabolites of different types.
+
+- [Project PR001666 (Metabolic profile of individuals with and without type 2 diabetes from sub-Saharan Africa)](https://www.metabolomicsworkbench.org/data/DRCCMetadata.php?Mode=Project&ProjectID=PR001666)
+  - Study ST002681 ("Plasma samples from Senegalese individuals with T2D (n=31) or without T2D (n=34) were compared using mass-spectrometry-based metabolomics analyses.")
+    - [Reversed phase POSITIVE ION MODE](data/ST002681/ST002681_AN004353.json)
+    - [Reversed phase NEGATIVE ION MODE](data/ST002681/ST002681_AN004354.json)
+    
+We will approach this task in two steps.
+First, we will use visualizations to help us perform some basic QC checks on our data, and to learn about its structure.
+Next, once we are confident in what data we should be working with, we will produce our final analytical visualization.
+
+- Part 1 (Morning session): [Ingestion and EDA](part_1_eda.qmd)
+- Part 2 (Afternoon session): [Analysis and Polishing](part_2_dataViz.qmd)
+
+## Additional Materials
+
+If you are totally unfamiliar with `ggplot`, you may want to take a look at this ["Crash Course in `ggplot`"](https://stevenbedrick.github.io/data-vis-labs-2026/slides/01b-slides.html).
+
+In order to allow us to focus primarily on the visualization-related tasks, we have "pre-digested" our original source datasets into slightly easier-to-work-with formats.
+If you are interested in the gory details, you can follow along below:
+
+- [JSON Wrangling](json_wrangling.qmd): How we go from the raw study data to the cleaned-up dataframe used in Part 1.
+- [Taxonomy Wrangling](metabolite_taxonomy_prep.qmd): The data preparation for the HMDB taxonomy data.

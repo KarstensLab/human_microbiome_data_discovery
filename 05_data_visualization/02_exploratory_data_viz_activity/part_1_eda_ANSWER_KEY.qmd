@@ -1,0 +1,516 @@
+---
+title: "Activity 1: Ingestion and EDA"
+format: 
+   html:
+     df-print: paged
+     toc: true
+     toc-location: left
+---
+
+```{r,echo=FALSE,message=FALSE,warning=FALSE}
+# install.packages("tidyverse")
+# install.packages("jsonlite")
+# install.packages("arrow")
+
+library(tidyverse)
+library(jsonlite)
+library(arrow)
+library(here)
+
+```
+
+::: {.callout-tip}
+#### Before We Begin
+
+If you are completely unfamiliar with `ggplot`, consider checking out this [quick overview](https://stevenbedrick.github.io/data-vis-labs-2026/slides/01b-slides.html) first.
+:::
+
+# Part 1: Ingestion
+
+We will be working with the positive ion mode data in this exercise; to save time, instead of reading directly from the published JSON file, we will read the pre-processed file that [I made ahead of time](json_wrangling.qmd):
+
+```{r}
+metabolite_and_group_data <- read_parquet(here("day4", "day4_02_exploratory_data_viz_activity",
+                                               "data","ST002681_AN004353.parquet"))
+```
+
+This is a *long* dataframe, with information about metabolite abundance data for multiple subjects across the control and T2D groups.
+
+## Exercises:
+
+::: {.callout-tip}
+### Verb-Check
+
+For this exercise, you'll need these `dplyr` verbs:
+
+- `group_by`
+- `summarise`
+- `n_distinct()`
+
+:::
+
+
+### How many subjects per group?
+
+#### Question: How many subjects are represented in this data _in total_?
+
+```{r}
+metabolite_and_group_data |> 
+  summarise(n = n_distinct(sample_id))
+```
+
+
+#### Question: How many subjects are in each experimental group?
+
+```{r}
+metabolite_and_group_data |> 
+  group_by(Group) |> 
+  summarise(n = n_distinct(sample_id))
+```
+
+
+### How many metabolites?
+
+#### Question: How many distinct metabolites do we have data about?
+
+```{r}
+metabolite_and_group_data |> 
+  summarise(n = n_distinct(Metabolite))
+```
+
+
+### Bonus/"Stretch" Challenge: Metabolite Consistency
+
+Do some participants have data about different metabolites than others? 
+Or is it consistent across all participants?
+
+```{r}
+# all metabolites
+metabolite_and_group_data |> 
+  group_by(sample_id) |> 
+  summarize(total_metabolites = n_distinct(Metabolite))
+
+# !is.na metabolites
+metabolite_and_group_data |> 
+  filter(!is.na(intensity_au)) |> 
+  group_by(sample_id) |> 
+  summarize(total_metabolites = n_distinct(Metabolite))
+
+#!0 metabolites
+metabolite_and_group_data |> 
+  filter(intensity_au != 0) |> 
+  group_by(sample_id) |> 
+  summarize(total_metabolites = n_distinct(Metabolite))
+```
+
+
+# Part 2: Quality-Checking
+
+Are the values given to metabolites _meaningful_? If there are many zero value or missing value (NAs) metabolites, we may need to remove them from analysis. 
+Alternatively, if a metabolite is only found in a couple of samples, it should not meaningfully affect our analysis, and could perhaps be dropped. 
+Keep in mind that if some samples have zero or missing metabolite values, imputation of these missing values is commonly used in Machine Learning/Multi-variate approaches (with caution). 
+Before we can make any of these decisions, we have to at least know what we are dealing with.
+
+## Exercises:
+
+::: {.callout-tip}
+### Verb-Check
+
+For this section, you'll need these `dplyr` verbs:
+
+- `group_by`
+- `filter`
+- `summarise`
+- `mutate`
+- `arrange`
+
+Other useful functions:
+
+- `is.na`
+
+:::
+
+
+### Assess Missingness
+
+#### Question: Are there entries in our dataframe with `NA` values?
+
+```{r}
+# entire dataframe 
+sum(is.na(metabolite_and_group_data))
+
+# just metabolite intensity values
+sum(is.na(metabolite_and_group_data$intensity_au))
+
+```
+
+
+### Zero Values
+
+Zero values are relevant in metabolomics: they may represent a genuine reading of zero, _or_ they  may represent some limit of detection within the measuring instrument (mass-spec) itself. 
+
+How to tell the difference?
+There's no perfect method, but one way to start is by looking at within-metabolite statistics after excluding samples with an intensity of zero; if it is a metabolite with generally low levels of intensity, a reading of zero is more likely to have been below the limit of detection, which may argue for imputation. 
+If, on the other hand, "normal" readings for that metabolite (when present) are orders of magnitude higher than zero, that argues for a zero being a genuine reading.
+
+#### Question: How many zero value metabolite readings are there in our data?
+
+```{r}
+# metabolites w/ any zeros
+metabolite_and_group_data |> 
+  filter(intensity_au == 0) |> 
+  summarize(n = n_distinct(Metabolite))
+
+# metabolites w/ all zeros
+metabolite_and_group_data |> 
+  group_by(Metabolite) |> 
+  summarise(n_zero = sum(intensity_au == 0)) |> 
+  filter(n_zero == n_distinct(metabolite_and_group_data$sample_id)) |> 
+  summarise(n = n())
+```
+
+
+#### Question: _Which_ metabolites have zero readings, and how many?
+
+Produce a summary table, sorted by frequency (i.e., by the number of zero readings for that metabolite).
+
+```{r}
+zero_count_metabolite_summary <- metabolite_and_group_data |> 
+  group_by(Metabolite) |> 
+  summarize(n_zeros = sum(intensity_au == 0)) |> 
+  arrange(desc(n_zeros)) |> 
+  filter(n_zeros > 0)
+
+zero_count_metabolite_summary
+```
+
+
+#### Plot: Zero-read Metabolite _Counts_
+
+Turn your summary table into a bar chart, to make it easier to identify "problem metabolites".
+Since this kind of chart is essentially a table, we'll make it horizontally-oriented.
+
+::: {.callout-tip}
+### Aesthetic Mappings / Variable Encoding
+
+- Mark on page: `geom_col`
+- Bar _position_ (`y`): Metabolite
+- Bar _length_ (`x`): Count of zero-read samples
+
+:::
+
+```{r, fig.height = 8}
+# Summary table from previous
+metabolite_and_group_data |> 
+  group_by(Metabolite) |> 
+  summarize(n_zeros = sum(intensity_au == 0)) |> 
+  arrange(desc(n_zeros)) |> 
+  filter(n_zeros > 0) |> 
+# input into ggplot  
+  ggplot(aes(y = reorder(Metabolite, n_zeros),
+             x = n_zeros)) +
+  geom_col(fill = "blue4",
+           col = "white") +
+  geom_vline(xintercept = n_distinct(metabolite_and_group_data$sample_id),
+             linetype = "dashed") +
+  annotate("text",
+           x = n_distinct(metabolite_and_group_data$sample_id), 
+           y = 1,
+           label = "Total Number of Samples",
+           hjust = 1,
+           vjust = -0.5) +
+  labs(title = "Zero Value Sample Sums",
+       x = "Number of Samples with Zero Valued Metabolite",
+       y = "Metabolite") +
+  theme_classic()
+```
+
+
+#### Plot: Zero-read Metabolite _Proportions_
+
+Turn your frequency table into proportions, and repeat your plot.
+
+::: {.callout-tip}
+### Aesthetic Mappings / Variable Encoding
+
+- Mark on page: `geom_col`
+- Bar _position_ (`y`): **?**
+- Bar _length_ (`x`): **?**
+
+:::
+
+```{r, fig.height = 8}
+# Edit summary table from previous
+metabolite_and_group_data |> 
+  group_by(Metabolite) |> 
+  summarize(n_zeros = sum(intensity_au == 0),
+            prop_zeros = n_zeros / n_distinct(metabolite_and_group_data$sample_id)) |> 
+  arrange(desc(prop_zeros)) |> 
+  filter(prop_zeros > 0) |> 
+# input into ggplot  
+  ggplot(aes(x = prop_zeros,
+             y = reorder(Metabolite, prop_zeros))) +
+  geom_col(fill = "green4",
+           col = "white") +
+  labs(title = "Proportion of Zero Value Sample Sums",
+       x = "Proportion of Samples",
+       y = "Metbaolites") +
+  theme_classic() +
+  scale_x_continuous(limits = c(0,1),
+                     expand = c(0,0))
+  
+```
+
+
+### Sample-level Quality Check
+
+Often, some samples have more data-related challenges than others.
+A useful EDA pattern is to make an overview figure that will let us quickly see whether, for example, a particular sample has an anomalously large number of zeroes.
+
+For this exercise, we will make a _heatmap_.
+Rows will be metabolites, columns will be samples, and cells will be colored by the metabolite level.
+
+::: {.callout-tip}
+### Verb-Check
+
+For this section, you'll need these `dplyr` verbs:
+
+- `group_by`
+- `summarise`
+- `mutate`
+- `arrange`
+
+Other useful functions:
+
+- `if_else`: Conditional logic for use within `mutate`
+- `log1p`: Computes $log(1+x)$, useful when working with small values)
+- `pull`: Extract a column from a dataframe into a simple vector
+
+:::
+
+#### First Version: Trivial Heatmap
+
+::: {.callout-tip}
+### Aesthetic Mappings / Variable Encoding
+
+- Mark on page: `geom_tile`
+- Bar _position_ (`y`): Metabolite
+- Bar _length_ (`x`): Sample
+- Cell _fill color_ (`fill`): Metabolite Intensity
+
+:::
+
+```{r, fig.height = 10, fig.width = 10}
+# All samples
+metabolite_and_group_data |> 
+  ggplot(aes(x = sample_id,
+             y = Metabolite,
+             fill = intensity_au)) +
+  geom_tile() +
+  theme_classic() +
+  theme(axis.text.x = element_text(angle = 90,
+                                   hjust = 1)) +
+  labs(title = "Raw Metabolite Intensities",
+       y = "Metabolite",
+       x = "Sample",
+       fill = "Intensity")
+```
+
+```{r, fig.height = 8, fid.width = 8}
+# Zero values metabolites heatplot
+zero_metabolites <- metabolite_and_group_data |> 
+  filter(Metabolite %in% zero_count_metabolite_summary$Metabolite)
+
+zero_metabolites |> 
+  ggplot(aes(x = sample_id,
+             y = Metabolite,
+             fill = intensity_au)) +
+  geom_tile() +
+  theme_classic() +
+  theme(axis.text.x = element_text(angle = 90,
+                                   hjust = 1)) +
+  labs(title = "Raw Metabolite Intensities, Zero-count Metabolites Only",
+       y = "Metabolite",
+       x = "Sample",
+       fill = "Intensity")
+```
+
+
+**Question: What do you notice about our color scale?**
+
+#### Second Version: Log-transformed Heatmap
+
+Because metabolites vary in intensity by multiple orders of magnitude, it is common to work with log-scaled values.
+Let's revisit our plot to use log-transformed values; use the `log1p` function, since many of them are near zero.
+Additionally, since we are particularly interested in spotting zero-valued metabolite reads, let's replace those with `NA`, so they stand out better in our plot.
+
+::: {.callout-tip}
+Use `if_else` to conditionally apply the `log1p` function, like so:
+
+```{r,eval=FALSE}
+# Inside a mutate() call:
+log_intensity = if_else(intensity_au == 0, NA, log1p(intensity_au))
+```
+:::
+
+```{r, fig.height = 8, fig.width = 8}
+# Zero values metabolites heatmap
+zero_metabolites |> 
+  # create log values
+  mutate(log_intensity = if_else(intensity_au == 0, NA, log1p(intensity_au))) |> 
+  ggplot(aes(x = sample_id,
+             y = Metabolite,
+             fill = log_intensity)) +
+  geom_tile() +
+  theme_classic() +
+  theme(axis.text.x = element_text(angle = 90,
+                                   hjust = 1)) +
+  labs(title = "Raw Metabolite Intensities, Zero-count Metabolites Only",
+       y = "Metabolite",
+       x = "Sample",
+       fill = "log(Intensity)")
+```
+
+
+#### Third Version: Heatmap with Sorted Axes
+
+Remember our EDA goal with this plot: to help identify problematic _metabolites_ and _samples_.
+Right now, we can see _some_ patterns, but how might we see more?
+
+_Sort_ the axes to help make this figure more useful:
+
+1. Sort the _X-axis_ (samples) so that samples with more zero values (across all of their metabolites) are towards the _left_
+2. Sort the _Y-axis_ (metabolites) so that metabolites with more zero values (across samples) are towards the _bottom_.
+
+This is an example of encoding _multiple_ pieces of information on the same dimension: 
+
+- Before, _horizontal_ position only encoded what sample a read came from; now it will _also_ encode the number of zero reads that the sample contained.
+- Similarly, before, the _vertical_ position only encoded what _metabolite_ a read came from; now it will _also_ encode the number of zero reads that we have for that metabolite.
+
+From the previous steps in this exercise, you have already computed the data that you will need for this plot.
+
+
+::: {.callout-tip}
+`ggplot` will sort categorical axes according to the order of their factor levels. 
+There are _many_ different ways to control this ordering, but the simplest is to precompute it ahead of time, and then explicitly tell `ggplot` what ordering to use:
+
+```{r}
+# dataset with unsorted column- will default to alphabetical
+simple.data <- data.frame(col.one=c("a","b","c","d"), col.two=c(5,2,3,4))
+
+# if we graph this, our x-axis will be sorted by x:
+simple.data |> ggplot(aes(x=col.one, y=col.two)) + geom_col()
+
+# figure out the sort order we want for this column
+sorted.col.one.levels <- simple.data |> arrange(col.two) |> pull(col.one)
+
+# Make bar chart, with x-axis sorted by y
+simple.data |> ggplot(aes(x=factor(col.one, levels=sorted.col.one.levels), y=col.two)) + geom_col()
+
+```
+
+This approach is particularly useful when the information about your desired ordering "lives" in a different dataframe from the data that you are trying to plot.
+
+:::
+
+```{r, fig.height = 10}
+# Zero values metabolites heatmap -- sorted
+
+# Sort samples by number of zeros
+sample_order <- zero_metabolites |>
+  group_by(sample_id) |>
+  summarize(zero_count = sum(intensity_au == 0), .groups = "drop") |>
+  arrange(desc(zero_count)) |>
+  pull(sample_id)
+
+# Sort metabolites by number of zeros
+metabolite_order <- zero_metabolites |>
+  group_by(Metabolite) |>
+  summarize(zero_count = sum(intensity_au == 0), .groups = "drop") |>
+  arrange(zero_count) |>
+  pull(Metabolite)
+
+# Wrangle dataframe
+zero_metabolites |>
+  mutate(log_intensity = if_else(intensity_au == 0,
+                                 NA_real_,
+                                 log1p(intensity_au)),
+         sample_id = factor(sample_id, levels = sample_order),
+         Metabolite = factor(Metabolite, levels = metabolite_order)) |>
+# Plot the data
+  ggplot(aes(x = sample_id,
+             y = Metabolite,
+             fill = log_intensity)) +
+  geom_tile() +
+  theme_classic() +
+  theme(axis.text.x = element_text(angle = 90, hjust = 1)) +
+  labs(title = "Raw Metabolite Intensities, Zero-count Metabolites Only (zero-values = gray)",
+       y = "Metabolite",
+       x = "Sample",
+       fill = "log(Intensity)")
+```
+
+
+#### Fourth Version: Final Polish
+
+As a final polish, let's talk about color.
+By default, our fill color starts dark and gets lighter as the values get higher; if we _reverse_ this, our zero-read samples (which are currently colored  grey, as we've previously mapped them to `NA`) will stand out better, especially if we manually override their color. 
+
+Use a custom color scale to flip this direction and apply an NA color override, like so:
+
+```{r,eval=FALSE}
+# as part of your ggplot call:
+scale_fill_distiller(palette = "Blues", direction=1, na.value="black")
+```
+
+This specific example uses a [ColorBrewer](https://colorbrewer2.org/#type=sequential&scheme=Blues&n=3) palette, modified to work with continuous variables (rather than discrete variables, as are usually used with ColorBrewer).
+Once you have it working, experiment with different colors!
+
+```{r, fig.height = 10, fig.height = 8}
+# Wrangle dataframe
+zero_metabolites |>
+  mutate(log_intensity = if_else(intensity_au == 0,
+                                 NA_real_,
+                                 log1p(intensity_au)),
+         sample_id = factor(sample_id, levels = sample_order),
+         Metabolite = factor(Metabolite, levels = metabolite_order)) |>
+# plot data
+  ggplot(aes(x = sample_id,
+             y = Metabolite,
+             fill = log_intensity)) +
+  geom_tile() +
+  theme_classic() +
+  theme(axis.text.x = element_text(angle = 90, hjust = 1)) +
+  labs(title = "Raw Metabolite Intensities, Zero-count Metabolites Only (zero-values = gray)",
+       y = "Metabolite",
+       x = "Sample",
+       fill = "log(Intensity)") +
+  scale_fill_distiller(palette = "Greens", direction=1, na.value="black")
+```
+
+```{r, fig.height = 8}
+# alternate scales
+
+# Wrangle dataframe
+zero_metabolites |>
+  mutate(log_intensity = if_else(intensity_au == 0,
+                                 NA_real_,
+                                 log1p(intensity_au)),
+         sample_id = factor(sample_id, levels = sample_order),
+         Metabolite = factor(Metabolite, levels = metabolite_order)) |>
+# plot data
+  ggplot(aes(x = sample_id,
+             y = Metabolite,
+             fill = log_intensity)) +
+  geom_tile() +
+  theme_classic() +
+  theme(axis.text.x = element_text(angle = 90, hjust = 1)) +
+  labs(title = "Raw Metabolite Intensities, Zero-count Metabolites Only (zero-values = gray)",
+       y = "Metabolite",
+       x = "Sample",
+       fill = "log(Intensity)") +
+  scale_fill_gradient(low = "white",
+                      high = "red3",
+                      na.value="black")
+```
+
