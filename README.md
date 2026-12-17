@@ -4,4 +4,18 @@ This repository contains the course materials for the Human Microbiome Data Disc
 
 All work contained in this repository is supported by National Institutes of Health awards R25ODO39835 and P30CA069533.
 
+## Repository Structure 
+
+Course content has been organized based on **topic**. Within each subdirectory,
+material is numbered to represent the order in which course content was 
+presented.
+
 <img width="550" height="500" alt="image" src="https://github.com/user-attachments/assets/ac01c779-c1ab-4f97-90c7-edb788fe943c" />
+
+## Contact Info
+
+If you have questions regarding this repository, its content, or the HMDD short
+course, please reach out to one of the following:
+
+* Lisa Karstens, PhD (karstens@ohsu.edu)
+* Juliette Kudrick, BSc (kudrick@ohsu.edu)
