@@ -1,5 +1,7 @@
 # Human Microbiome Data Discovery Course Content
 
+<img width="550" height="500" alt="image" src="https://github.com/user-attachments/assets/ac01c779-c1ab-4f97-90c7-edb788fe943c" />
+
 This repository contains the course materials for the Human Microbiome Data Discovery Short Course. The course was held at Oregon Health & Science University in September 2026.
 
 All work contained in this repository is supported by National Institutes of Health awards R25ODO39835 and P30CA069533.
@@ -9,8 +11,6 @@ All work contained in this repository is supported by National Institutes of Hea
 Course content has been organized based on **topic**. Within each subdirectory,
 material is numbered to represent the order in which course content was 
 presented.
-
-<img width="550" height="500" alt="image" src="https://github.com/user-attachments/assets/ac01c779-c1ab-4f97-90c7-edb788fe943c" />
 
 ## Contact Info
 
