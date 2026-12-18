@@ -1,0 +1,147 @@
+---
+title: "Scripting Exercise Key"
+author: "Michael Mooney"
+date: "`r Sys.Date()`"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+#### Parse a JSON and Prepare Data for Analysis/Visualization
+
+Here we will be loading and manipulating data from the Metabolomics Workbench. 
+
+Project # PR001666: Metabolic profile of individuals with and without type 2 diabetes from sub-Saharan Africa<br />
+[http://dx.doi.org/10.21228/M8C13S](http://dx.doi.org/10.21228/M8C13S)
+
+*Instructions:*
+
+1. Go to the URL above and follow the link to study ST002681. 
+2. Click "Download mwTab file(JSON)"
+3. View the "POSITIVE ION MODE" JSON file online first to understand its structure: [View](https://www.metabolomicsworkbench.org/data/study_textformat_view.php?JSON=YES&STUDY_ID=ST002681&ANALYSIS_ID=AN004353)
+4. Use the code below to parse the JSON, extracting the subject data (`SUBJECT_SAMPLE_FACTORS`), metabolite annotations (`MS_METABOLITE_DATA$Metabolites`), and the metabolite data (`MS_METABOLITE_DATA$Data`)
+5. You should now have 3 separate tibbles. Perform the following data manipulations to prepare for an analysis:
+    - Merge the metabolites and subject level data
+    - Merge the metabolite annotations with HMDB taxonomy info. The HMDB taxonomy is available in the `data` subfolder in the file `hmdb_subset_mw_study0026818.csv`.
+6. Explore the data:
+    - Summarize the metabolite counts per "super class".
+    - Calculate the mean [fold change](https://en.wikipedia.org/wiki/Fold_change) for all metabolites, comparing the T2D group to the Control group, and identify the top 10 metabolites with the largest fold change (either increases or decreases).
+
+**KEY: **
+
+```{r load-packages, message=FALSE}
+library(here)
+library(tidyverse)
+library(jsonlite)
+```
+
+
+```{r mw-json-parse-1}
+# Load the JSON and extract subject info
+mwtab_data <- read_json("https://metabolomicsworkbench.org/data/study_textformat_view.php?JSON=YES&STUDY_ID=ST002681&ANALYSIS_ID=AN004353&MODE=d")
+
+# Data is nested as lists of lists
+# The map function applies a function to every element of a list
+# and returns a list of the same length -- here we flatten each
+# element and convert to a tibble
+mw_subjects <- mwtab_data$SUBJECT_SAMPLE_FACTORS |>
+  map(function(x){as_tibble(purrr::list_flatten(x))}) |>
+  list_rbind()
+head(mw_subjects)
+```
+
+```{r mw-json-parse-2}
+# Extract metabolite data
+mw_metabolites <- mwtab_data$MS_METABOLITE_DATA$Data |> map(as_tibble) |>
+  list_rbind()
+head(mw_metabolites)
+```
+
+```{r mw-json-parse-3}
+# Extract metabolite annotations
+mw_met_annot <- mwtab_data$MS_METABOLITE_DATA$Metabolites |> map(as_tibble) |>
+  list_rbind()
+head(mw_met_annot)
+```
+
+```{r mw-merge-subject-metabolite-data}
+# Transpose metabolites table
+mw_metabolites <- mw_metabolites |> 
+  pivot_longer(-Metabolite, names_to='Sample ID') |>   
+  pivot_wider(names_from=Metabolite, values_from=value) |>
+  mutate(across(-1, as.numeric))
+head(mw_metabolites)
+
+# Merge sample and metabolite data 
+# Use inner join to keep only positive mode samples
+mw_final <- inner_join(mw_subjects, mw_metabolites, by='Sample ID')
+head(mw_final)  
+```
+
+
+```{r mw-merge-annot-hmdb}
+# Clean KEGG/HMDB annotations
+mw_met_annot <- mw_met_annot |> mutate(HMDB=ifelse(str_starts(KEGG_HMDB, "HMDB"), KEGG_HMDB, NA), KEGG=ifelse(str_starts(KEGG_HMDB, "C"), KEGG_HMDB, NA))
+head(mw_met_annot)
+
+# Load HMDB data
+hmdb = read_csv(here('02_Data_management', 'data', 'hmdb_subset_mw_study0026818.csv'))
+head(hmdb)
+```
+
+```{r mw-superclass-summary}
+## Simple counts
+mw_met_annot_final1 <- inner_join(mw_met_annot, hmdb, by=join_by(HMDB==accession), na_matches='never')
+mw_met_annot_final2 <- inner_join(mw_met_annot, hmdb, by=join_by(KEGG==kegg_id), na_matches='never')
+mw_met_annot_final <- bind_rows(mw_met_annot_final1, mw_met_annot_final2) |> distinct()
+
+mw_met_annot_final |> 
+  summarize(n(), .by=super_class)
+```
+
+```{r mw-foldchange-calc}
+# Create a function that calculates fold-change 
+# (ratio of mean T2D vs. mean Control values) for individual metabolites
+
+# Question 1: in practice, we usually calculate log2FC using log transformed feature abundance data. Mean of log transformed data is different from log of mean. I assumed we wanted the former.
+# Question 2: It may be more efficient to pivot the metabolite abundance data to long format then calculate group means by group. Although it seems the goal of this practice is to use a function. 
+
+log_feature_dat <- mw_metabolites |>  
+  column_to_rownames(var="Sample ID") |> 
+  mutate_all(~log2(.+1)) |> 
+  rownames_to_column(var = "SampleID") |> 
+  left_join(mw_subjects |> dplyr::select(`Sample ID`,Factors_Group),
+            by = c("SampleID" = "Sample ID")) 
+
+
+fc <- function(metab = "L-alanine", logdata = log_feature_dat ){
+  touse <- data.frame(group = log_feature_dat[,"Factors_Group"],
+                      feature = log_feature_dat[,metab])
+  res <- touse |> 
+    summarise(group_mean = mean(feature), .by = group) |> 
+    pivot_wider(id_cols = NULL, names_from = group, values_from = group_mean) |> 
+    mutate(log2FC = T2D-Control)
+  res
+}
+
+results <- data.frame(
+  features = log_feature_dat |> dplyr::select(-SampleID,-Factors_Group) |> names()
+) |> 
+  mutate(
+    map_df(features,fc,logdata = log_feature_dat)
+  ) |> 
+  mutate(
+    FC = 2^log2FC
+  )
+
+# top 10 metabolites with the largest fold change (either increases or decreases)
+results |> 
+  mutate(abs_log2FC = abs(log2FC)) |> 
+  arrange(desc(abs_log2FC )) |> 
+  dplyr::select(-abs_log2FC) |> 
+  slice_head(n=10)
+
+```
+

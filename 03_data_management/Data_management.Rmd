@@ -1,0 +1,670 @@
+---
+title: "Data Management & Scripting"
+author: "Michael Mooney"
+date: "`r Sys.Date()`"
+output: 
+  html_document:
+    toc: true
+    toc_float: true
+knit: (function(input, encoding) {
+  rmarkdown::render(input,
+                    output_dir = here::here('docs'),
+                    knit_root_dir = here::here())})
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+### Introduction
+
+This Rmarkdown document will cover tools and techniques for data science in R, including a summary of fundamental and advanced data types and when to use them, the pros/cons of commonly used file formats, methods for transforming data, and relational databases. 
+
+We will be exploring data from the [Human Microbiome Project](https://commonfund.nih.gov/hmp) and the [Metabolomics Workbench](https://metabolomicsworkbench.org/), as well as example data illustrating the [OMOP](https://www.ohdsi.org/data-standardization/) data model. 
+
+To setup your environment follow the instructions in the **00_Computer_setup** module.
+
+A reminder about coding style: <https://style.tidyverse.org/>
+
+### Outline
+
+1.  Useful R Packages
+2.  Standard R Data Types
+3.  Common File Types
+    -   `CSV`
+    -   `JSON`
+4.  Data Manipulation
+    -   Introduction to `dplyr`
+5.  Advanced Data Structures: General
+    -   Tibbles
+    -   `data.table`
+6.  Advanced Data Structures: Data-specific
+    -   `SummarizedExperiment`
+    -   `phyloseq`
+7.  Control Structures in R
+    -   if/else
+    -   loops
+    -   functions
+8.  Relational Data
+    -   OMOP Data
+    -   DuckDB
+9.  Hands-on Exercises
+    a.  Parse a JSON
+    b.  Explore Metabolomics Workbench Data
+
+### 1. Useful R Packages
+
+-   `here` for keeping file paths organized.
+-   `readr` for reading/writing data files.
+-   `jsonlite` for reading and parsing JSON files.
+-   `dplyr` for manipulating data.
+-   `data.table` for high-performance data storage/access.
+-   `SummarizedExperiment` for working with a variety of high-dimensional experimental data.
+-   `HMP16SData` for accessing Human Microbiome Project data.
+-   `HMP2Data` for accessing HMP2/iHMP data
+-   `phyloseq` for working with microbiome data.
+-   `duckdb` for working with relational databases.
+-   `CDMConnector` for working with the OMOP Common Data Model.
+
+```{r load-packages, message=FALSE}
+library(here)
+library(tidyverse)
+library(jsonlite)
+library(data.table)
+library(HMP16SData)
+#library(HMP2Data)
+library(phyloseq)
+library(duckdb)
+library(CDMConnector)
+```
+
+NOTE: If you are fairly new to R, you can call help on any function like this:
+
+```{r help}
+help(dim)
+```
+
+### 2. Standard R Data Types
+
+Standard R data types and when to use them:
+
+#### Missing values (NA):
+
+In R, missing values are represented as NA. Missing values can be handled in a variety of ways:
+
+```{r}
+# You can test for the presence of missing values
+is.na(c(1,2,NA,4,NA,6))
+
+# Returns an object with missing values excluded
+na.omit(c(1,2,NA,4,NA,6))
+
+sum(na.omit(c(1,2,NA,4,NA,6)))
+
+# The na.rm=TRUE argument removes NAs before performing an operation
+sum(c(1,2,NA,4,NA,6), na.rm=TRUE)
+
+# The function complete.cases() can be used to remove cases with any missing data
+# I.e., list-wise deletion
+# Input can be a data frame or a sequence of vectors/matrices
+complete.cases(c(1,2,NA), c(8,NA,3))
+```
+
+
+#### Vectors:
+
+Vectors store "dimensionless" collections of data elements of a single type. R will perform automatic type conversions, so be careful and pay attention to your data types. Vectors can be named, so you can access elements by name or by index. Note: set operations can be performed on vectors.
+
+```{r}
+v1 <- c(1, 'B')
+class(v1)
+
+v2 <- c(1, 2)
+class(v2)
+
+# This will return NULL, since vectors are dimensionless
+dim(v1)
+
+# Notice the data type conversion
+union(v1, v2)
+
+v3 <- c(1, 3)
+intersect(v2, v3)
+```
+
+#### Matrices/Arrays:
+
+Similar to vectors, but have a dimension attribute. Matrices have 2 dimensions, arrays can have any number of dimensions.
+
+```{r matrices-arrays}
+# a matrix
+m <- matrix(c(1,2,3,4,5,6), nrow=2, byrow=TRUE)
+m
+
+# a 3-dimensional array
+a <- array(1:8, dim=c(2,2,2))
+a
+```
+
+#### Lists:
+
+A list is similar to mapping data structures in other languages, in that it is a labeled collection of items (e.g., a collection of key:value pairs). However, R lists are not implemented as a [hash table](https://en.wikipedia.org/wiki/Hash_table), so performance is slow for large lists. If you have a large collection of data and need to repeatedly search for specific items, use an environment (below) instead.
+
+```{r}
+l1 <- list('a'=1, 'b'='B', 'c'=3)
+l1
+l1[['b']]
+```
+
+#### Environments:
+
+An environment can be created and accessed very much like a list, but because of the way it is stored internally, data access is much faster.
+
+```{r}
+env1 <- list2env(l1, parent=emptyenv(), hash=TRUE)
+
+env1[['a']]
+```
+
+#### Data Frames:
+
+A table data structure, which can hold columns (vectors) of different data types. Data frames have both column and row names.
+
+```{r}
+df1 <- data.frame(A=c(6, 2), B=c("x", "y"), C=c(0.25, 0.9999))
+df1
+
+map_chr(df1, class)
+```
+
+```{r}
+# Converting between a matrix and data frame
+mat2 = as.matrix(df1)
+mat2
+
+df2 = as.data.frame(mat2)
+df2
+```
+
+#### Factors:
+
+Factors are used to explicitly define categorical variables with a set of predefined categories (called levels). 
+
+```{r}
+# Our data is a character vector; in this case the data is ordinal
+sizes <- c("Medium", "Small", "Large", "Small", "Medium")
+
+# Create a factor with an explicit category order
+# If you don't specify the levels, R will order alphabetically
+sizes_factor <- factor(sizes, levels = c("Small", "Medium", "Large"))
+sizes_factor
+```
+
+### 3. Common File Types
+
+#### Delimited Text Files (CSV, TSV):
+
+These files have a table-like structure and can easily be loaded into data frames. Delimited files are best for homogeneous data (i.e., every row has the same information). They are simple to create and read. However, they often require additional information (metadata) to be interpreted correctly.
+
+This metadata is often implemented via headers in the data file itself (e.g., [AIREADI Environment Data (Earth Science Data Standard)](https://docs.aireadi.org/docs/2/dataset/environment/#data-standards)) or additional files (e.g., data dictionaries).
+
+Here we'll load subject level data from the [Integrated Human Microbiome Project](https://med.stanford.edu/ipop.html). 
+
+*What additional info/metadata would you need to interpret this data?*
+
+```{r load-csv}
+subjects <- read_csv(here('02_Data_management', 'data', 'subject_metadata.csv'))
+subjects
+```
+
+#### JSON:
+
+JavaScript Object Notation files are particularly useful for heterogeneous and hierarchical (nested) data. The file format is commonly used in web services and application programming interfaces (APIs; e.g., REST), NoSQL databases, configuration files, etc.
+
+The `jsonlite` packages can read and write JSON files. In R, the JSON data structure is stored as a nested list.
+
+Let's look at example wearable activity monitor data from the [AIREADI](https://aireadi.org/) dataset:
+  - [https://docs.aireadi.org/docs/3/dataset/wearable-activity-monitor#physical-activity-1](https://docs.aireadi.org/docs/3/dataset/wearable-activity-monitor#physical-activity-1)
+
+```{r load-json}
+activity <- read_json(here('02_Data_management', 'data', 'example1.json'), simplifyVector=T)
+
+# view the top level keys
+names(activity)
+
+# and the keys under body
+names(activity$body)
+
+# view the actual data
+head(activity$body$activity)
+
+# convert the nested data frame to a regular 2-dimensional data frame
+activity_df <- jsonlite::flatten(activity$body$activity)
+activity_df
+```
+
+### 4. Data Manipulation
+
+This section will introduce the use of the `dplyr` R package for common data manipulation tasks. `dplyr` implements functions for simple actions performed on rows, columns, or data frames.
+
+#### Rows:
+
+-   `filter()` selects rows based on values
+-   `slice()` selects rows based on position
+-   `arrange()` reorders rows
+-   `summarize()` aggregates multiple rows into a single row
+-   `group_by()` groups multiple rows (often useful before summarizing)
+
+#### Columns:
+
+-   `select()` selects columns to keep.
+-   `rename()` changes the names of columns.
+-   `mutate()` changes the value of columns and/or creates new columns.
+-   `relocate()` reorders columns.
+
+#### Data frames:
+
+- `inner_join()`, `left_join()`, `right_join()`, `full_join()` merge two data frames.
+
+Also, you can combine multiple actions into a single command using the `|>` operator (or `%>%`, [learn more](https://tidyverse.org/blog/2023/04/base-vs-magrittr-pipe/)).
+
+```{r dplyr-select}
+# Select needed columns
+select(subjects, SubjectID, Age)
+```
+
+```{r dplyr-mutate}
+# Create an Age_Group column
+subjects_age <- subjects |>
+  select(SubjectID, Age) |> 
+  mutate(Age_Group = ifelse(Age > 45, 1, 0))
+subjects_age
+```
+
+```{r dplyr-filter-summarize}
+subjects_age |> 
+  filter(Age_Group == 1)
+
+subjects_age |> 
+  summarize(mean_age=mean(Age, na.rm=T), .by=Age_Group)
+
+## This is equivalent to the above, except that `group_by()` sorts the group
+## keys in ascending order
+subjects_age |> 
+  group_by(Age_Group) |> 
+  summarize(mean_age=mean(Age, na.rm=T))
+```
+
+```{r plot-ages}
+# Plot ages stratified by group
+subjects_age |> 
+  drop_na(Age_Group) |> 
+  mutate(Age_Group = factor(Age_Group, levels = c(0, 1))) |> 
+  ggplot(aes(x=Age_Group, y=Age)) + geom_boxplot()
+```
+
+**More about data visualization later in the course!**
+
+### 5. Advanced Data Structures - General Purpose
+
+#### Tibbles:
+
+A modern, simpler version of a data frame. It's part of the `tidyverse` (<https://tibble.tidyverse.org/>), and you've already seen examples above. You can use `as_tibble()` to convert an existing standard data frame.
+
+You've already seen examples of Tibbles above, since they are returned by many `dplyr` functions. Here's an example of converting a standard data frame to a tibble and then applying additional manipulations. `type_convert()` is a function from the `readr` package (similar to the automatic type detection/conversion use by `read_csv()`).
+
+```{r type-conversions}
+# Clean your JSON data
+# Convert data types, create a tibble, and rename columns
+activity_tb <- 
+  as_tibble(type_convert(activity_df)) |> 
+  dplyr::rename(c(activity = 1, value = 2, unit = 3, start_date_time = 4, end_date_time = 5))
+activity_tb
+```
+
+```{r tibble-df-convert}
+subjects_df <- subjects |> 
+  as.data.frame() |> 
+  column_to_rownames(var = "SubjectID")
+```
+
+
+#### `data.table`:
+
+`data.tables` are similar to standard data frames, but they allow indexing that greatly improves data access performance. Here we are storing the HMP subject information as a `data.table`.
+
+The general syntax for "querying" a data.table is DT[i, j, by], where 'i' is a condition, 'j' an operation, and 'by' a group. A typical query would be interpreted as: subset/reorder rows using 'i', then calculate 'j', grouped by 'by'. Note: .N is a special symbol that represents the number of rows in a group.
+
+```{r data.table-example}
+# Create a data.table
+subjects_dt <- as.data.table(subjects)
+
+# Count the number of subjects stratified by sex
+subjects_dt[, .N, 'Sex']
+
+# Get the average age of subjects in the Exercise study
+subjects_dt[str_detect(Study, 'Exercise'), list('Mean_Age' = mean(Age)), 'Sex']
+
+# Set a key for efficient searching/joining
+setkey(subjects_dt, SubjectID)
+
+# Search on key
+subjects_dt["ZJOSZHK"]
+
+subjects_dt[SubjectID == 'ZJOSZHK', list(SubjectID, Study, Race, Age)]
+```
+
+### 6. Advanced Data Structures - Data Type-specific
+
+We'll introduce two data structures used for organizing and analyzing high-dimensional experimental data. We'll explore the features of the data structure using example data from the [Human Microbiome Project (HMP)](https://commonfund.nih.gov/hmp).
+
+We'll explore HMP data using two different R packages:
+
+- `HMP16SData` - [https://www.bioconductor.org/packages/release/data/experiment/html/HMP16SData.html](https://www.bioconductor.org/packages/release/data/experiment/html/HMP16SData.html)
+- `HMP2Data` - [https://www.bioconductor.org/packages/release/data/experiment/html/HMP2Data.html](https://www.bioconductor.org/packages/release/data/experiment/html/HMP2Data.html)
+
+#### `SummarizedExperiment` Objects
+
+The `HMP16SData` provides access to HMP data via `SummarizedExperiment` objects. The `SummarizedExperiment` class is a general purpose container for experimental data that is widely used in the Bioconductor ecosystem. It is a key part of a variety of genomics and transcriptomics workflows.
+
+The core element of the SummarizedExperiment class is a matrix containing data from an experiment. Each row represents a different feature (e.g., genes or taxa) and each column represents a different sample. Additionally, there are tables containing information about (1) each feature, (2) each sample, and (3) the experiment itself (metadata).
+
+![SummarizedExperiment data structure. Taken from the SummarizedExperiment vignette.](images/summarizedexperiment.svg){#id .class width="75%" height="75%"}
+
+##### More info:
+-   [SummarizedExperiment](https://bioconductor.org/packages/3.23/SummarizedExperiment)
+-   <https://carpentries-incubator.github.io/bioc-project/09-summarizedexperiment.html>
+
+```{r summarizedexperiment-example}
+# Load and subset HMP data
+# Here we use the V13() function from HMP16SData to access processed data 
+# from 16S variable regions 1-3 
+v1v3_stool <-
+    V13() |>
+    subset(select = HMP_BODY_SUBSITE == "Stool") |>
+    subset(select = SEX == "Male")
+```
+```{r summarizedexperiment-rows}
+# View the first couple entries of rowData (info about features)
+head(rowData(v1v3_stool), 2)
+```
+
+```{r summarizedexperiment-cols}
+# View the first couple entries of colData (info about samples)
+head(colData(v1v3_stool), 2)
+```
+```{r}
+# You saw an example above for subsetting samples.
+# Here we are subsetting rows (based on phylum)
+v1v3_stool_firmicutes <- v1v3_stool |>
+    subset(subset = PHYLUM == "Firmicutes")
+head(rowData(v1v3_stool_firmicutes), 5)
+```
+
+
+#### `phyloseq` Objects
+
+The `phyloseq` class has several similarities to `SummarizedExperiment`, but it is specifically designed for microbiome data. For instance, its main component is the OTU abundance table (a matrix), but it also contains additional data structures with information about each OTU (taxonomy table; tax_table()) and each sample (sample data; sample_data()), as well as a phylogenetic tree (phy_tree()).
+
+![phyloseq data structure. Taken from https://doi.org/10.1371/journal.pone.0061217.](images/pone.0061217.g003.png){#id .class width="100%" height="100%"}
+
+We'll be using data available in the `HMP2Data` R package. 
+
+##### More info:
+-  [phyloseq](https://www.bioconductor.org/packages/release/bioc/html/phyloseq.html)
+
+
+```{r HMP2Data-example}
+# If you have HMP2Data installed
+#ps_t2d_16s <- T2D16S()
+
+# If not, you can load the data directly
+load(here('02_Data_management', 'data', 'T2D16S_mtx.rda'))
+load(here('02_Data_management', 'data', 'T2D16S_samp.rda'))
+load(here('02_Data_management', 'data', 'T2D16S_tax.rda'))
+
+ps_t2d_16s <- phyloseq(otu_table(T2D16S_mtx, taxa_are_rows = TRUE),
+                     sample_data(T2D16S_samp),
+                     tax_table(T2D16S_tax))
+ps_t2d_16s
+```
+
+```{r}
+ps_t2d_16s_feces <- subset_samples(ps_t2d_16s, sample_body_site=='feces')
+ps_t2d_16s_feces
+```
+
+```{r phyloseq-prune}
+# Start by subsetting the data to keep only the 10 most abundant taxa
+most_abundant_taxa <- sort(taxa_sums(ps_t2d_16s_feces), decreasing=TRUE)[1:10]
+ps_t2d_16s_feces_top10 <- prune_taxa(names(most_abundant_taxa), ps_t2d_16s_feces)
+ps_t2d_16s_feces_top10
+```
+```{r phyloseq-taxtable}
+tax_table(ps_t2d_16s_feces_top10)
+```
+
+
+```{r phyloseq-samples}
+# View information about the first few samples
+head(sample_data(ps_t2d_16s_feces))
+```
+
+```{r}
+# Parse sample IDs and subset the data
+# NOTE: Make this an exercise at the end -- subsetting data to align with the iPOP data set.
+```
+
+
+### 7. Control Structures
+
+#### if/else
+
+For making decisions in your code:
+
+```{r if-else}
+if (is.data.frame(activity_df)) {
+  print("Yes!")
+}
+```
+
+#### Loops
+
+For repeating tasks or iterating over a collection:
+
+```{r loops}
+total_steps <- 0
+for (s in activity_tb$value) {
+  total_steps <- total_steps + s
+}
+total_steps
+
+x <- seq(5)
+while (length(x) > 0) {
+  print(x)
+  x <- x[-1]
+}
+```
+
+#### Functions
+
+Functions are important for keeping your code organized. Create function definitions for tasks that are often repeated (i.e., reuse code rather than repeating it).
+
+```{r functions}
+calc_area <- function(l=1, w=1) {
+  result <- l * w
+  return(result)
+}
+
+calc_area(2, 4)
+```
+
+### 8. Relational Data
+
+#### OMOP
+
+The Observational Medical Outcomes Partnership (OMOP) Common Data Model is an open-source data standard, which aims to harmonize healthcare data to facilitate large-scale, collaborative research efforts. 
+
+##### More info:
+-  [https://www.ohdsi.org/data-standardization/](https://www.ohdsi.org/data-standardization/)
+
+#### DuckDB
+
+DuckDB is a flexible interface for working with relational databases. It allows for the creation of databases in-memory (i.e., fast but temporary) and on-disk (i.e., persistent and portable).
+
+We're going to look at an example of creating a database with synthetic OMOP data. We'll first use standard SQL queries to explore the database.
+
+```{r duckdb}
+library(duckdb)
+library(CDMConnector)
+```
+
+```{r download-eunomia}
+# Download the data
+Sys.setenv("EUNOMIA_DATA_FOLDER" = here('02_Data_management', 'data', 'Eunomia'))
+#downloadEunomiaData(datasetName="synthea-metabolic_syndrome-10k")
+downloadEunomiaData(overwrite = TRUE)
+```
+
+```{r create-db}
+# Check that a database file doesn't already exist
+if (file.exists(here('02_Data_management', 'data', 'gibleed.db'))) {
+  file.remove(here('02_Data_management', 'data', 'gibleed.db'))
+}
+
+# Create a DuckDB database with a copy of example OMOP data
+duckdb_db_file <- eunomiaDir(
+  datasetName = "GiBleed",
+  cdmVersion = "5.3",
+  databaseFile = here('02_Data_management', 'data', 'gibleed.db')
+)
+```
+
+```{r connect-db}
+# Connect to the newly created database
+con <- dbConnect(duckdb(), duckdb_db_file, read_only=TRUE)
+```
+
+```{r query-db}
+# View the tables in the database
+dbGetQuery(con, 'SHOW TABLES;')
+
+dbGetQuery(con, 'SELECT * FROM person LIMIT 5;')
+
+q <- 'SELECT CPT.concept_name AS Condition, COUNT(DISTINCT COND.person_id) AS Count
+      FROM condition_occurrence AS COND
+      LEFT JOIN concept AS CPT ON COND.condition_concept_id = CPT.concept_id
+      GROUP BY CPT.concept_name 
+      ORDER BY Count DESC LIMIT 10;'
+dbGetQuery(con, q)
+```
+
+```{r disconnect-db}
+# Disconnect and shutdown the database
+dbDisconnect(con, shutdown = TRUE)
+```
+
+#### `CDMConnector`
+
+Now we'll use the `CDMConnect` package, which allows more user-friendly access using `dplyr` pipelines.
+
+```{r create-cdm}
+# Connect to the database
+cdm <- cdmFromCon(
+  con = dbConnect(duckdb(), duckdb_db_file),
+  cdmSchema = "main",
+  writeSchema = "main"
+)
+```
+
+```{r cdm-query1}
+cdm$person |> 
+  dplyr::count(gender_source_value) |>
+  collect()
+```
+
+```{r cdm-query2}
+cdm$condition_occurrence |> 
+  left_join(cdm$concept, by = c("condition_concept_id" = "concept_id")) |> 
+  filter(str_detect(concept_name, '^Osteo')) |> 
+  dplyr::count(concept_name, condition_concept_id) |> 
+  collect()
+```
+
+```{r cdm-query3}
+# Create a cohort set
+cdm <- generateConceptCohortSet(
+  cdm,
+  conceptSet = list('osteoarthritis' = 80180),
+  name = 'arthritis',
+  limit = 'first',
+  requiredObservation = c(0, 0),
+  end = 'observation_period_end_date',
+  subsetCohort = NULL,
+  subsetCohortId = NULL,
+  overwrite = TRUE
+)
+
+cdm$arthritis |>
+  inner_join(cdm$person, by = c("subject_id" = "person_id")) |>
+  summarise(
+    total_patients = n(),
+    distinct_genders = n_distinct(gender_concept_id)
+  ) |>
+  collect()
+```
+
+```{r disconnect-cdm}
+cdmDisconnect(cdm)
+```
+
+### 9. Exercises
+
+#### Parse a JSON and Prepare Data for Analysis/Visualization
+
+Here we will be loading and manipulating data from the Metabolomics Workbench. 
+
+Project # PR001666: Metabolic profile of individuals with and without type 2 diabetes from sub-Saharan Africa<br />
+[http://dx.doi.org/10.21228/M8C13S](http://dx.doi.org/10.21228/M8C13S)
+
+*Instructions:*
+
+1. Go to the URL above and follow the link to study ST002681. 
+2. Click "Download mwTab file(JSON)"
+3. View the "POSITIVE ION MODE" JSON file online first to understand its structure: [View](https://www.metabolomicsworkbench.org/data/study_textformat_view.php?JSON=YES&STUDY_ID=ST002681&ANALYSIS_ID=AN004353). 
+4. Use the code below to parse the JSON, extracting the subject data, metabolite annotations, and the metabolite data
+5. You should now have 3 separate tibbles. Perform the following data manipulations to prepare for an analysis:
+    - Merge the metabolites and subject level data
+    - Merge the metabolite annotations with HMDB taxonomy info. The HMDB taxonomy is available in the `data` subfolder in the file `hmdb_subset_mw_study0026818.csv`.
+6. Explore the data:
+    - Summarize the metabolite counts per "super class".
+    - Calculate the mean [fold change](https://en.wikipedia.org/wiki/Fold_change) for all metabolites, comparing the T2D group to the Control group, and identify the top 10 metabolites with the largest fold change (either increases or decreases).
+
+```{r mw-json-parse-1}
+# Load the JSON and extract subject info
+mwtab_data <- read_json("https://metabolomicsworkbench.org/data/study_textformat_view.php?JSON=YES&STUDY_ID=ST002681&ANALYSIS_ID=AN004353&MODE=d")
+
+# Data is nested as lists of lists
+# The map function applies a function to every element of a list
+# and returns a list of the same length -- here we flatten each
+# element and convert to a tibble
+mw_subjects <- mwtab_data$SUBJECT_SAMPLE_FACTORS |>
+  map(function(x){as_tibble(purrr::list_flatten(x))}) |>
+  list_rbind()
+head(mw_subjects)
+```
+
+```{r mw-json-parse-2}
+# Extract metabolite data
+mw_metabolites <- mwtab_data$MS_METABOLITE_DATA$Data |> map(as_tibble) |>
+  list_rbind()
+head(mw_metabolites)
+```
+
+```{r mw-json-parse-3}
+# Extract metabolite annotations
+mw_met_annot <- mwtab_data$MS_METABOLITE_DATA$Metabolites |> map(as_tibble) |>
+  list_rbind()
+head(mw_met_annot)
+```
+
