@@ -20,5 +20,5 @@ If you are interested in attending our short course, applications for HMDD 2027 
 ## Contact Info
 
 If you have questions regarding this repository, its content, or the HMDD short
-course, please reach out to microbiome..at..ohsu.edu(* replace the ..at.. in the addresses above with @).
+course, please reach out to microbiome..at..ohsu.edu(* replace the ..at.. with @).
 
